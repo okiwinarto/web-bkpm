@@ -1,0 +1,66 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://bkpm.my.id}
+        NEXT_PUBLIC_WHATSAPP_NUMBER: ${NEXT_PUBLIC_WHATSAPP_NUMBER:-628112345678}
+        NEXT_PUBLIC_CLINIC_PHONE: "${NEXT_PUBLIC_CLINIC_PHONE:-(024) 841-2090}"
+    container_name: bkpm-web
+    restart: unless-stopped
+    # Binding strictly to loopback so host port is never exposed directly to public internet;
+    # traffic enters via Cloudflare Tunnel (cloudflared) + Zero Trust.
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: "0.0.0.0"
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://bkpm.my.id}
+      NEXT_PUBLIC_WHATSAPP_NUMBER: ${NEXT_PUBLIC_WHATSAPP_NUMBER:-628112345678}
+      NEXT_PUBLIC_CLINIC_PHONE: ${NEXT_PUBLIC_CLINIC_PHONE:-(024) 841-2090}
+    networks:
+      - bkpm_net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Jalankan dengan `docker compose --profile tunnel up -d` jika cloudflared dijalankan di Docker.
+  # Di Cloudflare Zero Trust Dashboard -> Public Hostname (bkpm.my.id) -> Service: http://web:3000
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: bkpm-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      web:
+        condition: service_healthy
+    networks:
+      - bkpm_net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  bkpm_net:
+    driver: bridge
